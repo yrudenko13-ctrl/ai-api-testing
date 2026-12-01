@@ -1,0 +1,38 @@
+name: Jira-gated Petstore regression
+
+on:
+  schedule:
+    - cron: '0 8 * * 3'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  jira:
+    name: Check Jira for Ready for QA issues
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run_regression: ${{ steps.search.outputs.run_regression }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Search Jira
+        id: search
+        env:
+          JIRA_BASE_URL: ${{ secrets.JIRA_BASE_URL }}
+          JIRA_EMAIL: ${{ secrets.JIRA_EMAIL }}
+          JIRA_API_TOKEN: ${{ secrets.JIRA_API_TOKEN }}
+        run: python3 .github/scripts/check_jira.py
+
+  regression:
+    name: Run Petstore regression
+    needs: jira
+    if: ${{ needs.jira.result == 'success' && needs.jira.outputs.run_regression == 'true' }}
+    uses: ./.github/workflows/petstore-regression.yml
+    permissions:
+      contents: read
+      pages: write
+      id-token: write

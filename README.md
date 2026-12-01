@@ -53,9 +53,19 @@ Newman друкує CLI-звіт і записує JSON у `reports/newman.json`
 ## HTML-звіт на GitHub
 
 - У репозиторії відкрийте **Settings → Pages → Build and deployment** й один раз виберіть **GitHub Actions** у полі **Source**.
-- Відкрийте **Actions → Petstore CRUD regression**, виберіть потрібний прогін і завантажте `petstore-html-report` у розділі **Artifacts**. Розпакуйте архів і відкрийте `index.html`.
+- Відкрийте **Actions → Jira-gated Petstore regression**, виберіть потрібний прогін і завантажте `petstore-html-report` у розділі **Artifacts**. Розпакуйте архів і відкрийте `index.html`.
 - Після прогону на `main` посилання на опублікований звіт з’явиться в job **Publish report to GitHub Pages**. Pages показує звіт останнього опублікованого прогону, а артефакти зберігаються окремо для кожного запуску.
 - Якщо Newman сформував HTML і повернув помилку через невдалі перевірки, прогін позначається як невдалий, а звіт усе одно завантажується й публікується для `main`. Якщо збій стався до створення HTML, публікація пропускається.
+
+## Щотижневий запуск через Jira
+
+Workflow **Jira-gated Petstore regression** перевіряє Jira щосереди о **08:00 UTC**. Ручний запуск доступний через **Actions → Jira-gated Petstore regression → Run workflow** після появи workflow в `main`. Автоматичні прогони на push і відкриття PR замінено розкладом та ручним запуском.
+
+Пошук використовує `POST /rest/api/3/search/jql` і JQL `project = KAN AND labels = "api-testing" AND status = "Ready for QA"`. Перевіряються всі задачі за JQL, зокрема `KAN-4`, якщо вона відповідає фільтру. Jira-запит лише читає дані. Для нього використовуються GitHub Secrets `JIRA_BASE_URL`, `JIRA_EMAIL` та `JIRA_API_TOKEN`. URL має бути HTTPS-адресою сайту Jira, наприклад `https://example.atlassian.net`.
+
+За наявності збігів у логах з’явиться кількість задач і рішення `Run`. Якщо збігів немає, буде `0` і `Skip`, а job Newman матиме статус **Skipped**. Якщо Jira недоступна, відхиляє запит або повертає некоректну відповідь, job перевірки Jira матиме статус **Failed**, а Newman буде пропущено. Звіт публікується на Pages лише після запуску Newman на `main`, коли HTML було створено.
+
+Щоб перевірити обидва сценарії вручну, спочатку перегляньте результати JQL у Jira. Коли збігів немає, ручний запуск має пропустити Newman. Коли є принаймні один збіг, ручний запуск **надішле CRUD-запити до публічного Petstore**. Виконуйте цей сценарій після дозволу на реальний прогін. Статуси Jira-задач workflow не змінює.
 
 ## Обмеження і Needs Clarification
 
