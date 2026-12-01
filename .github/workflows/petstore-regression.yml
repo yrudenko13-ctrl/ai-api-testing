@@ -6,6 +6,9 @@ on:
       pages_published:
         description: Whether the HTML report was published to GitHub Pages
         value: ${{ jobs.deploy.outputs.published }}
+      report_artifact_id:
+        description: ID of the HTML report artifact for this regression
+        value: ${{ jobs.regression.outputs.report_artifact_id }}
 
 permissions:
   contents: read
@@ -16,6 +19,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       pages_artifact: ${{ steps.pages_artifact.outcome }}
+      report_artifact_id: ${{ steps.html_report.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -26,6 +30,7 @@ jobs:
       - name: Run CRUD regression
         run: npm test
       - name: Upload HTML report
+        id: html_report
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:

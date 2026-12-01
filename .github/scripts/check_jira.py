@@ -5,6 +5,8 @@ import http.client
 import json
 import os
 import sys
+from pathlib import Path
+from uuid import uuid4
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
@@ -36,15 +38,29 @@ def jira_client(base_url, email, token):
     credentials = base64.b64encode(f"{email}:{token}".encode()).decode("ascii")
     opener = build_opener(NoRedirect())
 
-    def request_json(method, path, payload=None, expected_status=200):
+    def request_json(method, path, payload=None, expected_status=200, *, upload=None):
+        headers = {
+            "Accept": "application/json",
+            "Content-Type": "application/json",
+            "Authorization": f"Basic {credentials}",
+        }
+        data = json.dumps(payload).encode() if payload is not None else None
+        if upload is not None:
+            filename, report = upload
+            boundary = uuid4().hex
+            headers["Content-Type"] = f"multipart/form-data; boundary={boundary}"
+            headers["X-Atlassian-Token"] = "no-check"
+            data = (
+                f'--{boundary}\r\n'
+                f'Content-Disposition: form-data; name="file"; filename="{filename}"\r\n'
+                'Content-Type: text/html\r\n\r\n'
+            ).encode() + report + f"\r\n--{boundary}--\r\n".encode()
+
+
         request = Request(
             base_url.rstrip("/") + "/rest/api/3" + path,
-            data=json.dumps(payload).encode() if payload is not None else None,
-            headers={
-                "Accept": "application/json",
-                "Content-Type": "application/json",
-                "Authorization": f"Basic {credentials}",
-            },
+            data=data,
+            headers=headers,
             method=method,
         )
         with opener.open(request, timeout=20) as response:
@@ -82,8 +98,7 @@ def search_issues(request_json):
         payload["nextPageToken"] = next_token
 
 
-def target_is_ready(request_json):
-    fields = request_json("GET", f"/issue/{ISSUE_KEY}?fields=status,labels")["fields"]
+def target_is_ready(fields):
     status = fields["status"]["name"]
     labels = fields["labels"]
     if not isinstance(status, str) or not isinstance(labels, list):
@@ -91,11 +106,15 @@ def target_is_ready(request_json):
     return status == "Ready for QA" and "api-testing" in labels
 
 
-def complete_issue(request_json):
-    if not target_is_ready(request_json):
+def complete_issue(request_json, report_path, run_id, artifact_id, run_url):
+    path = f"/issue/{ISSUE_KEY}"
+    fields = request_json("GET", path + "?fields=status,labels,attachment")["fields"]
+    if not target_is_ready(fields):
         return False
 
-    path = f"/issue/{ISSUE_KEY}"
+    if not run_id.isascii() or not run_id.isdecimal() or not artifact_id.isascii() or not artifact_id.isdecimal():
+        raise ValueError("Invalid GitHub run or artifact ID")
+    filename = f"petstore-report-{run_id}-{artifact_id}.html"
     transitions = request_json("GET", path + "/transitions")["transitions"]
     if not isinstance(transitions, list):
         raise ValueError("Invalid Jira transitions")
@@ -107,7 +126,30 @@ def complete_issue(request_json):
     if len(done) != 1 or not isinstance(done[0], str) or not done[0]:
         raise ValueError("Expected one available Done transition")
 
-    request_json("POST", path + "/transitions", {"transition": {"id": done[0]}}, 204)
+    if not any(item["filename"] == filename for item in fields["attachment"]):
+        request_json("POST", path + "/attachments", upload=(filename, report_path.read_bytes()))
+
+    comment = {
+        "type": "doc",
+        "version": 1,
+        "content": [{
+            "type": "paragraph",
+            "content": [
+                {"type": "text", "text": f"Регресія Swagger Petstore пройшла. HTML-звіт: {filename}. "},
+                {
+                    "type": "text",
+                    "text": "Прогін GitHub Actions",
+                    "marks": [{"type": "link", "attrs": {"href": run_url}}],
+                },
+            ],
+        }],
+    }
+    request_json(
+        "POST",
+        path + "/transitions",
+        {"transition": {"id": done[0]}, "update": {"comment": [{"add": {"body": comment}}]}},
+        204,
+    )
     return True
 
 
@@ -119,12 +161,17 @@ def main():
             os.environ["JIRA_API_TOKEN"],
         )
         if sys.argv[1:] == ["--complete"]:
-            transitioned = complete_issue(request_json)
-            print("KAN-4 moved to Done." if transitioned else "KAN-4 transition skipped.")
+            run_id = os.environ["GITHUB_RUN_ID"]
+            run_url = f'{os.environ["GITHUB_SERVER_URL"]}/{os.environ["GITHUB_REPOSITORY"]}/actions/runs/{run_id}'
+            transitioned = complete_issue(
+                request_json, Path("jira-report/index.html"), run_id, os.environ["REPORT_ARTIFACT_ID"], run_url
+            )
+            print("KAN-4 moved to Done with a comment and report." if transitioned else "KAN-4 update skipped.")
             return 0
 
         if sys.argv[1:] == ["--event"]:
-            target_matched = target_is_ready(request_json)
+            fields = request_json("GET", f"/issue/{ISSUE_KEY}?fields=status,labels")["fields"]
+            target_matched = target_is_ready(fields)
             count = int(target_matched)
         else:
             count, target_matched = search_issues(request_json)
@@ -133,7 +180,7 @@ def main():
             output.write(f"target_matched={str(target_matched).lower()}\n")
     except (KeyError, TypeError, ValueError, OSError, http.client.HTTPException):
         if sys.argv[1:] == ["--complete"]:
-            print("KAN-4 transition could not be completed.", file=sys.stderr)
+            print("KAN-4 report or transition could not be completed.", file=sys.stderr)
         return 1
 
     print(f"Jira issues: {count}. Decision: {'Run' if count else 'Skip'}.")
