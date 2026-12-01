@@ -1,6 +1,9 @@
 name: Jira-gated Petstore regression
 
 on:
+  schedule:
+    - cron: '0 9 * * 3'
+      timezone: 'Europe/Kyiv'
   repository_dispatch:
     types: [jira-ready-for-qa]
   workflow_dispatch:
@@ -11,7 +14,7 @@ permissions:
 jobs:
   jira:
     name: Check Jira for Ready for QA issues
-    if: ${{ github.event_name == 'workflow_dispatch' || github.event.client_payload.issue_key == 'KAN-4' }}
+    if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event.client_payload.issue_key == 'KAN-4' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
