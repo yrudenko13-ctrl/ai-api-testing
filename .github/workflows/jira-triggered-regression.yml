@@ -1,0 +1,65 @@
+name: Jira-gated Petstore regression
+
+on:
+  repository_dispatch:
+    types: [jira-ready-for-qa]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  jira:
+    name: Check Jira for Ready for QA issues
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.client_payload.issue_key == 'KAN-4' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run_regression: ${{ steps.search.outputs.run_regression }}
+      target_matched: ${{ steps.search.outputs.target_matched }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Search Jira
+        id: search
+        env:
+          JIRA_BASE_URL: ${{ secrets.JIRA_BASE_URL }}
+          JIRA_EMAIL: ${{ secrets.JIRA_EMAIL }}
+          JIRA_API_TOKEN: ${{ secrets.JIRA_API_TOKEN }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "repository_dispatch" ]; then
+            python3 .github/scripts/check_jira.py --event
+          else
+            python3 .github/scripts/check_jira.py
+          fi
+
+  regression:
+    name: Run Petstore regression
+    needs: jira
+    if: ${{ needs.jira.result == 'success' && needs.jira.outputs.run_regression == 'true' }}
+    uses: ./.github/workflows/petstore-regression.yml
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+
+  complete_issue:
+    name: Move KAN-4 to Done
+    needs: [jira, regression]
+    if: ${{ github.ref == 'refs/heads/main' && needs.jira.outputs.target_matched == 'true' && needs.regression.result == 'success' && needs.regression.outputs.pages_published == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    concurrency:
+      group: jira-kan-4-completion
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check and transition KAN-4
+        env:
+          JIRA_BASE_URL: ${{ secrets.JIRA_BASE_URL }}
+          JIRA_EMAIL: ${{ secrets.JIRA_EMAIL }}
+          JIRA_API_TOKEN: ${{ secrets.JIRA_API_TOKEN }}
+        run: python3 .github/scripts/check_jira.py --complete
