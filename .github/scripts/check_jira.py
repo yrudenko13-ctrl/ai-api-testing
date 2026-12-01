@@ -82,16 +82,20 @@ def search_issues(request_json):
         payload["nextPageToken"] = next_token
 
 
-def complete_issue(request_json):
-    path = f"/issue/{ISSUE_KEY}"
-    fields = request_json("GET", path + "?fields=status,labels")["fields"]
+def target_is_ready(request_json):
+    fields = request_json("GET", f"/issue/{ISSUE_KEY}?fields=status,labels")["fields"]
     status = fields["status"]["name"]
     labels = fields["labels"]
     if not isinstance(status, str) or not isinstance(labels, list):
         raise ValueError("Invalid Jira issue fields")
-    if status != "Ready for QA" or "api-testing" not in labels:
+    return status == "Ready for QA" and "api-testing" in labels
+
+
+def complete_issue(request_json):
+    if not target_is_ready(request_json):
         return False
 
+    path = f"/issue/{ISSUE_KEY}"
     transitions = request_json("GET", path + "/transitions")["transitions"]
     if not isinstance(transitions, list):
         raise ValueError("Invalid Jira transitions")
@@ -119,7 +123,11 @@ def main():
             print("KAN-4 moved to Done." if transitioned else "KAN-4 transition skipped.")
             return 0
 
-        count, target_matched = search_issues(request_json)
+        if sys.argv[1:] == ["--event"]:
+            target_matched = target_is_ready(request_json)
+            count = int(target_matched)
+        else:
+            count, target_matched = search_issues(request_json)
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
             output.write(f"run_regression={str(count > 0).lower()}\n")
             output.write(f"target_matched={str(target_matched).lower()}\n")

@@ -1,8 +1,8 @@
 name: Jira-gated Petstore regression
 
 on:
-  schedule:
-    - cron: '0 8 * * 3'
+  repository_dispatch:
+    types: [jira-ready-for-qa]
   workflow_dispatch:
 
 permissions:
@@ -11,6 +11,7 @@ permissions:
 jobs:
   jira:
     name: Check Jira for Ready for QA issues
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.client_payload.issue_key == 'KAN-4' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -26,7 +27,12 @@ jobs:
           JIRA_BASE_URL: ${{ secrets.JIRA_BASE_URL }}
           JIRA_EMAIL: ${{ secrets.JIRA_EMAIL }}
           JIRA_API_TOKEN: ${{ secrets.JIRA_API_TOKEN }}
-        run: python3 .github/scripts/check_jira.py
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "repository_dispatch" ]; then
+            python3 .github/scripts/check_jira.py --event
+          else
+            python3 .github/scripts/check_jira.py
+          fi
 
   regression:
     name: Run Petstore regression

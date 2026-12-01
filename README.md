@@ -57,15 +57,31 @@ Newman друкує CLI-звіт і записує JSON у `reports/newman.json`
 - Після прогону на `main` посилання на опублікований звіт з’явиться в job **Publish report to GitHub Pages**. Pages показує звіт останнього опублікованого прогону, а артефакти зберігаються окремо для кожного запуску.
 - Якщо Newman сформував HTML і повернув помилку через невдалі перевірки, прогін позначається як невдалий, а звіт усе одно завантажується й публікується для `main`. Якщо збій стався до створення HTML, публікація пропускається.
 
-## Щотижневий запуск через Jira
+## Запуск за подією Jira
 
-Workflow **Jira-gated Petstore regression** перевіряє Jira щосереди о **08:00 UTC**. Ручний запуск доступний через **Actions → Jira-gated Petstore regression → Run workflow** після появи workflow в `main`. Автоматичні прогони на push і відкриття PR замінено розкладом та ручним запуском.
+Workflow **Jira-gated Petstore regression** запускається, коли `KAN-4` переходить у **Ready for QA** і Jira Automation надсилає подію `jira-ready-for-qa` до GitHub. Розкладу немає. Ручний запуск доступний через **Actions → Jira-gated Petstore regression → Run workflow** після злиття в `main`.
 
-Пошук використовує `POST /rest/api/3/search/jql` і JQL `project = KAN AND labels = "api-testing" AND status = "Ready for QA"`. Перевіряються всі задачі за JQL, зокрема `KAN-4`, якщо вона відповідає фільтру. Jira-запит лише читає дані. Для нього використовуються GitHub Secrets `JIRA_BASE_URL`, `JIRA_EMAIL` та `JIRA_API_TOKEN`. URL має бути HTTPS-адресою сайту Jira, наприклад `https://example.atlassian.net`.
+### Одноразове налаштування Jira Automation
 
-За наявності збігів у логах з’явиться кількість задач і рішення `Run`. Якщо збігів немає, буде `0` і `Skip`, а job Newman матиме статус **Skipped**. Якщо Jira недоступна, відхиляє запит або повертає некоректну відповідь, job перевірки Jira матиме статус **Failed**, а Newman буде пропущено. Звіт публікується на Pages лише після запуску Newman на `main`, коли HTML було створено.
+1. У проєкті **KAN** відкрийте **Project settings → Automation** і створіть правило з тригером **Issue transitioned**. У полі **To status** виберіть **Ready for QA**.
+2. Додайте умову **JQL condition** із запитом `key = KAN-4 AND labels = "api-testing"`.
+3. Додайте дію **Send web request**. Виберіть метод `POST`, URL `https://api.github.com/repos/yrudenko13-ctrl/ai-api-testing/dispatches` і тіло **Custom data**.
 
-Щоб перевірити обидва сценарії вручну, спочатку перегляньте результати JQL у Jira. Коли збігів немає, ручний запуск має пропустити Newman. Коли є принаймні один збіг, ручний запуск **надішле CRUD-запити до публічного Petstore**. Виконуйте цей сценарій після дозволу на реальний прогін. Якщо `KAN-4` відповідала JQL на початку прогону на `main`, після успішних перевірок Newman і публікації HTML workflow повторно перевірить її статус і мітку. Якщо задача досі має статус `Ready for QA` і мітку `api-testing`, workflow переведе її в `Done`. Обліковий запис Jira має мати дозвіл на цей перехід. Інші задачі залишаться без змін.
+   ```json
+   {
+     "event_type": "jira-ready-for-qa",
+     "client_payload": {"issue_key": "KAN-4"}
+   }
+   ```
+
+4. Додайте заголовки `Content-Type: application/json`, `Accept: application/vnd.github+json` і `Authorization: Bearer <GitHub token>`. Використайте fine-grained GitHub token, обмежений репозиторієм `ai-api-testing`, із дозволом **Contents: Read and write**. Позначте заголовок Authorization як **Hidden**. Зберігайте токен лише в прихованому заголовку правила.
+5. Увімкніть правило після злиття PR, коли готові до реального прогону. Під час дозволеного тесту перевірте, що Jira Automation отримала відповідь `204` і в GitHub Actions з’явився прогін із подією `repository_dispatch`.
+
+### Перевірка перед Newman
+
+Для події Jira workflow запитує `KAN-4` напряму через Jira REST API і перевіряє її поточний статус та мітку. Для ручного запуску використовується `POST /rest/api/3/search/jql` із JQL `project = KAN AND labels = "api-testing" AND status = "Ready for QA"`. Jira автентифікується через GitHub Secrets `JIRA_BASE_URL`, `JIRA_EMAIL` і `JIRA_API_TOKEN`. GitHub і Jira використовують окремі облікові дані для двох напрямків інтеграції.
+
+У логах перевірки буде кількість збігів і рішення `Run` або `Skip`. Нуль збігів пропускає Newman. Помилка API завершує перевірку Jira зі статусом **Failed** і пропускає Newman. За наявності збігу Newman виконає CRUD-запити до публічного Petstore. Якщо `KAN-4` була серед збігів на початку прогону на `main`, після успіху Newman і публікації HTML workflow ще раз перевірить задачу і переведе її в `Done`, якщо вона досі відповідає умовам і Jira дозволяє перехід.
 
 ## Обмеження і Needs Clarification
 
