@@ -15,6 +15,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       run_regression: ${{ steps.search.outputs.run_regression }}
+      target_matched: ${{ steps.search.outputs.target_matched }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -36,3 +37,23 @@ jobs:
       contents: read
       pages: write
       id-token: write
+
+  complete_issue:
+    name: Move KAN-4 to Done
+    needs: [jira, regression]
+    if: ${{ github.ref == 'refs/heads/main' && needs.jira.outputs.target_matched == 'true' && needs.regression.result == 'success' && needs.regression.outputs.pages_published == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    concurrency:
+      group: jira-kan-4-completion
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check and transition KAN-4
+        env:
+          JIRA_BASE_URL: ${{ secrets.JIRA_BASE_URL }}
+          JIRA_EMAIL: ${{ secrets.JIRA_EMAIL }}
+          JIRA_API_TOKEN: ${{ secrets.JIRA_API_TOKEN }}
+        run: python3 .github/scripts/check_jira.py --complete

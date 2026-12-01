@@ -2,6 +2,10 @@ name: Petstore CRUD regression
 
 on:
   workflow_call:
+    outputs:
+      pages_published:
+        description: Whether the HTML report was published to GitHub Pages
+        value: ${{ jobs.deploy.outputs.published }}
 
 permissions:
   contents: read
@@ -43,6 +47,8 @@ jobs:
     permissions:
       pages: write
       id-token: write
+    outputs:
+      published: ${{ steps.deployment.outcome == 'success' }}
     concurrency:
       group: petstore-pages
       cancel-in-progress: false
