@@ -106,15 +106,61 @@ def target_is_ready(fields):
     return status == "Ready for QA" and "api-testing" in labels
 
 
-def complete_issue(request_json, report_path, run_id, artifact_id, run_url):
+def add_success_comment(request_json, path, pages_url, artifact_url):
+    start = 0
+    while True:
+        page = request_json("GET", f"{path}/comment?startAt={start}&maxResults=100")
+        comments = page["comments"]
+        # Jira may add metadata to the ADF. Match the per-artifact link instead.
+        for comment in comments:
+            for block in comment.get("body", {}).get("content", []):
+                for node in block.get("content", []):
+                    if any(mark.get("attrs", {}).get("href") == artifact_url for mark in node.get("marks", [])):
+                        return
+        start += len(comments)
+        if start >= page["total"]:
+            break
+        if not comments:
+            raise ValueError("Invalid Jira comment page")
+
+    report_links = [
+        {"type": "text", "text": "Регресія Swagger Petstore пройшла успішно. "},
+        {
+            "type": "text",
+            "text": "Відкрити HTML-звіт на GitHub Pages",
+            "marks": [{"type": "link", "attrs": {"href": pages_url}}],
+        },
+        {"type": "text", "text": " · "},
+        {
+            "type": "text",
+            "text": "Завантажити звіт цього прогону",
+            "marks": [{"type": "link", "attrs": {"href": artifact_url}}],
+        },
+    ]
+    body = {
+        "type": "doc",
+        "version": 1,
+        "content": [{"type": "paragraph", "content": report_links}],
+    }
+    request_json("POST", path + "/comment", {"body": body}, 201)
+
+
+def complete_issue(request_json, report_path, run_id, artifact_id, run_url, pages_url):
+    if not all(value.isascii() and value.isdecimal() for value in (run_id, artifact_id)):
+        raise ValueError("Invalid GitHub run or artifact ID")
+    if urlsplit(pages_url).scheme != "https" or not urlsplit(pages_url).hostname:
+        raise ValueError("Missing HTTPS Pages report URL")
+
     path = f"/issue/{ISSUE_KEY}"
+    filename = f"petstore-report-{run_id}-{artifact_id}.html"
+    add_success_comment(request_json, path, pages_url, f"{run_url}/artifacts/{artifact_id}")
+
     fields = request_json("GET", path + "?fields=status,labels,attachment")["fields"]
+    if not any(item["filename"] == filename for item in fields["attachment"]):
+        request_json("POST", path + "/attachments", upload=(filename, report_path.read_bytes()))
     if not target_is_ready(fields):
         return False
 
-    if not run_id.isascii() or not run_id.isdecimal() or not artifact_id.isascii() or not artifact_id.isdecimal():
-        raise ValueError("Invalid GitHub run or artifact ID")
-    filename = f"petstore-report-{run_id}-{artifact_id}.html"
     transitions = request_json("GET", path + "/transitions")["transitions"]
     if not isinstance(transitions, list):
         raise ValueError("Invalid Jira transitions")
@@ -126,30 +172,7 @@ def complete_issue(request_json, report_path, run_id, artifact_id, run_url):
     if len(done) != 1 or not isinstance(done[0], str) or not done[0]:
         raise ValueError("Expected one available Done transition")
 
-    if not any(item["filename"] == filename for item in fields["attachment"]):
-        request_json("POST", path + "/attachments", upload=(filename, report_path.read_bytes()))
-
-    comment = {
-        "type": "doc",
-        "version": 1,
-        "content": [{
-            "type": "paragraph",
-            "content": [
-                {"type": "text", "text": f"Регресія Swagger Petstore пройшла. HTML-звіт: {filename}. "},
-                {
-                    "type": "text",
-                    "text": "Прогін GitHub Actions",
-                    "marks": [{"type": "link", "attrs": {"href": run_url}}],
-                },
-            ],
-        }],
-    }
-    request_json(
-        "POST",
-        path + "/transitions",
-        {"transition": {"id": done[0]}, "update": {"comment": [{"add": {"body": comment}}]}},
-        204,
-    )
+    request_json("POST", path + "/transitions", {"transition": {"id": done[0]}}, 204)
     return True
 
 
@@ -164,9 +187,11 @@ def main():
             run_id = os.environ["GITHUB_RUN_ID"]
             run_url = f'{os.environ["GITHUB_SERVER_URL"]}/{os.environ["GITHUB_REPOSITORY"]}/actions/runs/{run_id}'
             transitioned = complete_issue(
-                request_json, Path("jira-report/index.html"), run_id, os.environ["REPORT_ARTIFACT_ID"], run_url
+                request_json, Path("jira-report/index.html"), run_id,
+                os.environ["REPORT_ARTIFACT_ID"], run_url, os.environ["PAGES_REPORT_URL"],
             )
-            print("KAN-4 moved to Done with a comment and report." if transitioned else "KAN-4 update skipped.")
+            print("KAN-4 has a success comment and HTML report.")
+            print("KAN-4 moved to Done." if transitioned else "KAN-4 transition skipped.")
             return 0
 
         if sys.argv[1:] == ["--event"]:
