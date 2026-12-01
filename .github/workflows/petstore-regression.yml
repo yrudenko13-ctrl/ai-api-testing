@@ -6,6 +6,9 @@ on:
       pages_published:
         description: Whether the HTML report was published to GitHub Pages
         value: ${{ jobs.deploy.outputs.published }}
+      pages_url:
+        description: URL of the report on GitHub Pages
+        value: ${{ jobs.deploy.outputs.pages_url }}
       report_artifact_id:
         description: ID of the HTML report artifact for this regression
         value: ${{ jobs.regression.outputs.report_artifact_id }}
@@ -54,6 +57,7 @@ jobs:
       id-token: write
     outputs:
       published: ${{ steps.deployment.outcome == 'success' }}
+      pages_url: ${{ steps.deployment.outputs.page_url }}
     concurrency:
       group: petstore-pages
       cancel-in-progress: false

@@ -68,5 +68,6 @@ jobs:
           JIRA_BASE_URL: ${{ secrets.JIRA_BASE_URL }}
           JIRA_EMAIL: ${{ secrets.JIRA_EMAIL }}
           JIRA_API_TOKEN: ${{ secrets.JIRA_API_TOKEN }}
+          PAGES_REPORT_URL: ${{ needs.regression.outputs.pages_url }}
           REPORT_ARTIFACT_ID: ${{ needs.regression.outputs.report_artifact_id }}
         run: python3 .github/scripts/check_jira.py --complete
